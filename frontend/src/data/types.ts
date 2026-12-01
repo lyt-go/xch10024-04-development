@@ -18,7 +18,11 @@ export type ModuleMeta = {
   actions: string[]
   actionTargets: Record<string, string>
   hold?: { action: string; source: string; match_field: string; source_status: string; message: string } | null
+  /** 需要额外输入才能执行的动作（例如选路线、填集合点）。 */
+  actionInputs?: Record<string, { fields: string[]; title: string; hint: string }>
   metrics: string[]
+  /** 列表展示的字段；缺省为 fields，页面需要精简列时显式给出。 */
+  displayFields?: string[]
 }
 
 export type PageResult = {

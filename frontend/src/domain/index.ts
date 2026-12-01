@@ -1,6 +1,7 @@
 import * as site from './site'
 import * as route from './route'
 import * as visit from './visit'
+import * as departure from './departure'
 import * as weather from './weather'
 import * as surface from './surface'
 import * as sample from './sample'
@@ -21,6 +22,7 @@ const DOMAINS = {
   site,
   route,
   visit,
+  departure,
   weather,
   surface,
   sample,

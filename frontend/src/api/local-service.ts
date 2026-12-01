@@ -2,6 +2,16 @@ import { MODULE_BY_KEY } from '@/data/modules'
 import { allRows, listRows, resetRows, saveRows } from '@/data/local-store'
 import type { ActionResult, EntryRow, ModuleMeta, OverviewResult, PageResult } from '@/data/types'
 import { domainFor } from '@/domain'
+import {
+  cancelDeparture,
+  checkOwnership,
+  checkRouteDepartures,
+  createLocation,
+  issueDeparture,
+  registerVisit,
+  recheckDeparture,
+  reopenOperation,
+} from './field-ops-service'
 
 // 会写进数据的「往回走」动作：命中就把这条记录标成异常态，看板上能一眼看出来。
 const NEGATIVE_ACTIONS = ['撤回', '撤销', '作废', '拒绝', '驳回', '停用', '忽略', '下线', '回滚']
@@ -31,6 +41,32 @@ export function listEntries(key: string, filters: Record<string, string> = {}): 
 
 export function createEntry(key: string, values: Record<string, string>): ActionResult {
   const meta = moduleMeta(key)
+  // 定位与到访不能绕过归属核对：统一交给现场到访服务处理。
+  if (key === 'location') {
+    return createLocation({
+      定位时刻: values['定位时刻'] ?? '',
+      经纬坐标: values['经纬坐标'] ?? '',
+      定位精度: values['定位精度'] ?? '',
+      操作编号: values['操作编号'] ?? '',
+      负责人: values['负责人'] ?? '',
+    })
+  }
+  if (key === 'visit') {
+    const source = (values['来源定位记录'] ?? '').trim()
+    if (!source) {
+      return { ok: false, message: '到访登记只能从已核定归属的定位记录发起，请先核对点位归属' }
+    }
+    const location = listRows('location').find((row) => String(row['登记编号'] ?? '') === source)
+    if (!location) {
+      return { ok: false, message: `没有找到登记编号为 ${source} 的定位记录` }
+    }
+    return registerVisit(Number(location.id), {
+      观察人员: values['观察人员'] ?? '',
+      到访时刻: values['到访时刻'] ?? '',
+      关联路线: values['关联路线'] ?? '',
+      负责人: values['负责人'] ?? '',
+    })
+  }
   const missing = domainFor(key).validate(values)
   if (missing.length) {
     return { ok: false, message: `缺少必填字段：${missing.join('、')}` }
@@ -48,7 +84,12 @@ export function createEntry(key: string, values: Record<string, string>): Action
   return { ok: true, message: `${meta.entity}已登记` }
 }
 
-export function runAction(key: string, id: number, action: string): ActionResult {
+export function runAction(
+  key: string,
+  id: number,
+  action: string,
+  values: Record<string, string> = {},
+): ActionResult {
   const meta = moduleMeta(key)
   const target = domainFor(key).actionTarget(action)
   if (!target) {
@@ -58,6 +99,34 @@ export function runAction(key: string, id: number, action: string): ActionResult
   const index = rows.findIndex((row) => Number(row.id) === id)
   if (index < 0) {
     return { ok: false, message: `没有找到编号为 ${id} 的${meta.entity}` }
+  }
+  if (key === 'route' && action === '核对出发安排') {
+    return checkRouteDepartures(values['关联路线'] ?? '')
+  }
+  if (key === 'location') {
+    if (action === '归属核对') return checkOwnership(id)
+    if (action === '重新打开核定') return reopenOperation(id)
+    if (action === '登记到访') {
+      return registerVisit(id, {
+        观察人员: values['观察人员'] ?? '',
+        关联路线: values['关联路线'] ?? '',
+        负责人: values['负责人'] ?? '',
+      })
+    }
+  }
+  if (key === 'visit' && action === '登记到访') {
+    return { ok: false, message: '到访登记只能从已核定归属的定位记录发起' }
+  }
+  if (key === 'departure') {
+    if (action === '核对出发安排') return recheckDeparture(id)
+    if (action === '领取出发记录' || action === '发出出发记录') {
+      return issueDeparture(id, {
+        集合点编号: values['集合点编号'] ?? '',
+        集合点: values['集合点'] ?? '',
+        发放时刻: values['发放时刻'] ?? '',
+      })
+    }
+    if (action === '取消出发') return cancelDeparture(id)
   }
   const hold = meta.hold
   if (hold && action === hold.action) {
@@ -95,10 +164,11 @@ export function exportEntries(
   filters: Record<string, string> = {},
 ): { filename: string; content: string } {
   const meta = moduleMeta(key)
-  const header = ['id', ...meta.fields, 'status']
+  const fields = meta.displayFields ?? meta.fields
+  const header = ['id', ...fields, 'status']
   const lines = [header.map(csvCell).join(',')]
   for (const row of filterRows(listRows(key), filters)) {
-    lines.push([row.id, ...meta.fields.map((field) => row[field] ?? ''), row.status].map(csvCell).join(','))
+    lines.push([row.id, ...fields.map((field) => row[field] ?? ''), row.status].map(csvCell).join(','))
   }
   return { filename: `${meta.key}.csv`, content: `\uFEFF${lines.join('\n')}` }
 }
